@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: rtos-load <firmware.bin> <rtos_metadata.json> [symbols.json] [output.i64]
+
+Environment:
+  IDA_BIN             Path to idat64 or idat. Auto-detected if unset.
+  RTOS_BASE_ADDR      Runtime load address. Default: 0x80000000
+  RTOS_PROCESSOR      IDA processor name. Default: mipsb
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+if [[ $# -lt 2 || $# -gt 4 ]]; then
+  usage >&2
+  exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+resolve_existing() {
+  realpath "$1"
+}
+
+resolve_target() {
+  realpath -m "$1" 2>/dev/null || {
+    local dir base
+    dir="$(dirname "$1")"
+    base="$(basename "$1")"
+    dir="$(realpath "$dir")"
+    printf '%s/%s\n' "${dir}" "${base}"
+  }
+}
+
+IDA_BIN="${IDA_BIN:-}"
+if [[ -z "${IDA_BIN}" ]]; then
+  if command -v idat64 >/dev/null 2>&1; then
+    IDA_BIN="$(command -v idat64)"
+  elif command -v idat >/dev/null 2>&1; then
+    IDA_BIN="$(command -v idat)"
+  else
+    echo "IDA executable not found. Set IDA_BIN." >&2
+    exit 1
+  fi
+fi
+
+FIRMWARE_BIN="$(resolve_existing "$1")"
+METADATA_JSON="$(resolve_existing "$2")"
+SYMBOLS_JSON=""
+if [[ $# -ge 3 ]]; then
+  SYMBOLS_JSON="$(resolve_existing "$3")"
+fi
+
+OUTPUT_I64=""
+if [[ $# -ge 4 ]]; then
+  OUTPUT_I64="$(resolve_target "$4")"
+else
+  base_name="$(basename "${FIRMWARE_BIN}")"
+  output_dir="$(dirname "${FIRMWARE_BIN}")"
+  OUTPUT_I64="${output_dir}/${base_name}_restored.i64"
+fi
+
+RTOS_BASE_ADDR="${RTOS_BASE_ADDR:-0x80000000}"
+RTOS_PROCESSOR="${RTOS_PROCESSOR:-mipsb}"
+
+cmd=(
+  "${IDA_BIN}"
+  -A
+  "-p${RTOS_PROCESSOR}"
+  "-a${RTOS_BASE_ADDR}"
+  "-S${ROOT_DIR}/scripts/ida_auto_restore.py --metadata ${METADATA_JSON} --output ${OUTPUT_I64} --base ${RTOS_BASE_ADDR}"
+  "${FIRMWARE_BIN}"
+)
+
+if [[ -n "${SYMBOLS_JSON}" ]]; then
+  cmd[4]+=" --symbols ${SYMBOLS_JSON}"
+fi
+
+TVHEADLESS="${TVHEADLESS:-1}" "${cmd[@]}"

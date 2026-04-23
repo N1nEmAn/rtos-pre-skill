@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: rtos-verify <database.i64> <rtos_metadata.json> [symbols.json] [name@0xADDR ...]
+
+Environment:
+  IDA_BIN             Path to idat64 or idat. Auto-detected if unset.
+  RTOS_BASE_ADDR      Runtime load address. Default: 0x80000000
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+if [[ $# -lt 2 ]]; then
+  usage >&2
+  exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+resolve_existing() {
+  realpath "$1"
+}
+
+IDA_BIN="${IDA_BIN:-}"
+if [[ -z "${IDA_BIN}" ]]; then
+  if command -v idat64 >/dev/null 2>&1; then
+    IDA_BIN="$(command -v idat64)"
+  elif command -v idat >/dev/null 2>&1; then
+    IDA_BIN="$(command -v idat)"
+  else
+    echo "IDA executable not found. Set IDA_BIN." >&2
+    exit 1
+  fi
+fi
+
+INPUT_DB="$(resolve_existing "$1")"
+METADATA_JSON="$(resolve_existing "$2")"
+shift 2
+
+SYMBOLS_JSON=""
+if [[ $# -gt 0 && -f "$1" ]]; then
+  SYMBOLS_JSON="$(resolve_existing "$1")"
+  shift
+fi
+
+RTOS_BASE_ADDR="${RTOS_BASE_ADDR:-0x80000000}"
+
+script_arg="-S${ROOT_DIR}/scripts/verify_restore.py --metadata ${METADATA_JSON} --base ${RTOS_BASE_ADDR}"
+if [[ -n "${SYMBOLS_JSON}" ]]; then
+  script_arg+=" --symbols ${SYMBOLS_JSON}"
+fi
+
+for check in "$@"; do
+  script_arg+=" --check-symbol ${check}"
+done
+
+TVHEADLESS="${TVHEADLESS:-1}" "${IDA_BIN}" -A "${script_arg}" "${INPUT_DB}"
